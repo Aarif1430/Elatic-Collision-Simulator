@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Elastic Collision Simulation</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        font-family: "Arial", sans-serif;
+        background: #111;
+      }
+      canvas {
+        display: block;
+      }
+      #ui-container {
+        position: absolute;
+        top: 20px;
+        left: 20px;
+        width: 300px;
+        background: rgba(0, 0, 0, 0.7);
+        padding: 20px;
+        border-radius: 10px;
+        color: white;
+      }
+      #mass-controls {
+        display: flex;
+        align-items: center;
+        margin-bottom: 20px;
+      }
+      #mass-slider {
+        flex-grow: 1;
+        margin: 0 15px;
+        height: 15px;
+        -webkit-appearance: none;
+        background: #444;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+      #mass-slider::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 25px;
+        height: 25px;
+        background: #4caf50;
+        border-radius: 50%;
+        cursor: pointer;
+      }
+      button {
+        background-color: #4caf50;
+        border: none;
+        color: white;
+        padding: 10px 20px;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 16px;
+        margin: 5px;
+        transition: all 0.3s;
+      }
+      button:hover {
+        background-color: #3e8e41;
+        transform: scale(1.05);
+      }
+      #reset-btn {
+        background-color: #f44336;
+      }
+      #reset-btn:hover {
+        background-color: #d32f2f;
+      }
+      #collision-count {
+        font-size: 24px;
+        font-weight: bold;
+        margin-top: 10px;
+        color: #4caf50;
+      }
+      .param-display {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 15px;
+      }
+      .param-box {
+        background: rgba(76, 175, 80, 0.2);
+        padding: 8px 15px;
+        border-radius: 5px;
+      }
+      .title {
+        font-size: 24px;
+        margin-bottom: 20px;
+        color: #4caf50;
+        text-shadow: 0 0 5px rgba(76, 175, 80, 0.5);
+      }
+      #count-animation {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        font-size: 100px;
+        color: #4caf50;
+        opacity: 0;
+        transition: all 0.5s;
+        text-shadow: 0 0 20px rgba(76, 175, 80, 0.8);
+        pointer-events: none;
+      }
+      #speed-controls {
+        margin: 10px 0;
+        display: flex;
+        align-items: center;
+      }
+      #speed-slider {
+        flex-grow: 1;
+        margin: 0 15px;
+        height: 15px;
+        -webkit-appearance: none;
+        background: #444;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+      #speed-slider::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 25px;
+        height: 25px;
+        background: #2196f3;
+        border-radius: 50%;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="ui-container">
+      <div class="title">Elastic Collision Simulator</div>
+      <div class="param-display">
+        <div class="param-box">
+          <div>Small Block: 1kg</div>
+        </div>
+        <div class="param-box">
+          <div>Large Block: <span id="mass-value">100</span>kg</div>
+        </div>
+      </div>
+      <div id="mass-controls">
+        <span>Mass Ratio:</span>
+        <input
+          type="range"
+          id="mass-slider"
+          min="1"
+          max="10"
+          step="1"
+          value="1"
+        />
+        <span id="mass-ratio">100:1</span>
+      </div>
+      <div id="speed-controls">
+        <span>Simulation Speed:</span>
+        <input
+          type="range"
+          id="speed-slider"
+          min="1"
+          max="100"
+          step="1"
+          value="1"
+        />
+        <span id="speed-value">1x</span>
+      </div>
+      <div id="collision-count">Total Collisions: 0</div>
+      <div style="margin-top: 20px">
+        <button id="start-btn">Start Simulation</button>
+        <button id="reset-btn">Reset</button>
+      </div>
+    </div>
+    <div id="count-animation">+1</div>
+
+    <script>
+      // Audio setup
+      const audioContext = new (window.AudioContext ||
+        window.webkitAudioContext)();
+      let clickBuffer;
+
+      // Load click sound
+      fetch("/api/placeholder/400/320") // Using placeholder as a workaround
+        .then(() => {
+          // Create our own click sound
+          const createClickSound = () => {
+            const duration = 0.1;
+            const sampleRate = audioContext.sampleRate;
+            const buffer = audioContext.createBuffer(
+              1,
+              sampleRate * duration,
+              sampleRate
+            );
+            const data = buffer.getChannelData(0);
+
+            // Create a damped sine wave for a nice click
+            for (let i = 0; i < buffer.length; i++) {
+              const t = i / sampleRate;
+              // Envelope to make it short and snappy
+              const envelope = Math.exp(-20 * t);
+              // Mix of frequencies for a wooden click
+              data[i] =
+                envelope *
+                (Math.sin(2 * Math.PI * 800 * t) * 0.6 +
+                  Math.sin(2 * Math.PI * 1200 * t) * 0.3 +
+                  Math.sin(2 * Math.PI * 2400 * t) * 0.1);
+            }
+
+            return buffer;
+          };
+
+          clickBuffer = createClickSound();
+        });
+
+      function playClickSound(volume = 1.0) {
+        if (!clickBuffer || !audioContext) return;
+
+        const source = audioContext.createBufferSource();
+        source.buffer = clickBuffer;
+
+        const gainNode = audioContext.createGain();
+        gainNode.gain.value = Math.min(volume, 2.0); // Limit maximum volume
+
+        source.connect(gainNode);
+        gainNode.connect(audioContext.destination);
+
+        source.start();
+      }
+
+      // Scene setup
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x111111);
+
+      const camera = new THREE.PerspectiveCamera(
+        75,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        1000
+      );
+      camera.position.set(0, 5, 15);
+      camera.lookAt(0, 0, 0);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      document.body.appendChild(renderer.domElement);
+
+      // Lighting
+      const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+      scene.add(ambientLight);
+
+      const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      directionalLight.position.set(5, 10, 7);
+      directionalLight.castShadow = true;
+      directionalLight.shadow.camera.near = 0.1;
+      directionalLight.shadow.camera.far = 50;
+      directionalLight.shadow.camera.left = -10;
+      directionalLight.shadow.camera.right = 10;
+      directionalLight.shadow.camera.top = 10;
+      directionalLight.shadow.camera.bottom = -10;
+      scene.add(directionalLight);
+
+      // Removed point light
+
+      // Floor plane (frictionless)
+      const planeGeometry = new THREE.PlaneGeometry(30, 20);
+      const planeMaterial = new THREE.MeshStandardMaterial({
+        color: 0x333333,
+        metalness: 0.8,
+        roughness: 0.2,
+        envMap: null,
+      });
+      const plane = new THREE.Mesh(planeGeometry, planeMaterial);
+      plane.rotation.x = -Math.PI / 2;
+      plane.position.y = -1;
+      plane.receiveShadow = true;
+      scene.add(plane);
+
+      // Removed light source on grid
+
+      // Wall geometry
+      const wallGeometry = new THREE.BoxGeometry(0.5, 3, 20);
+      const wallMaterial = new THREE.MeshStandardMaterial({
+        color: 0x8b4513,
+        metalness: 0.2,
+        roughness: 0.8,
+      });
+      const wall = new THREE.Mesh(wallGeometry, wallMaterial);
+      wall.position.set(-15, 0.5, 0);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      scene.add(wall);
+
+      // Text sprite creation function
+      function createTextSprite(text, color, size = 1) {
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        canvas.width = 256;
+        canvas.height = 128;
+
+        context.font = "Bold 32px Arial";
+        context.fillStyle = "rgba(0,0,0,0.95)";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Create gradient
+        const gradient = context.createLinearGradient(0, 0, canvas.width, 0);
+        gradient.addColorStop(0, color);
+        gradient.addColorStop(1, "#ffffff");
+        context.fillStyle = gradient;
+        context.textAlign = "center";
+        context.fillText(text, canvas.width / 2, canvas.height / 2);
+
+        // Canvas contents will be used for a texture
+        const texture = new THREE.Texture(canvas);
+        texture.needsUpdate = true;
+
+        const spriteMaterial = new THREE.SpriteMaterial({
+          map: texture,
+          transparent: true,
+        });
+        const sprite = new THREE.Sprite(spriteMaterial);
+        sprite.scale.set(size, size / 2, 1);
+
+        return sprite;
+      }
+
+      // Block materials
+      const smallBlockMaterial = new THREE.MeshStandardMaterial({
+        color: 0x4caf50,
+        metalness: 0.3,
+        roughness: 0.7,
+      });
+
+      const largeBlockMaterial = new THREE.MeshStandardMaterial({
+        color: 0x2196f3,
+        metalness: 0.3,
+        roughness: 0.7,
+      });
+
+      // Create blocks
+      const smallBlockGeometry = new THREE.BoxGeometry(1, 1, 1);
+      const smallBlock = new THREE.Mesh(smallBlockGeometry, smallBlockMaterial);
+      smallBlock.position.set(-7, 0, 0);
+      smallBlock.castShadow = true;
+      smallBlock.receiveShadow = true;
+      scene.add(smallBlock);
+
+      // Add mass text to small block
+      let smallBlockText = createTextSprite("1kg", "#4CAF50", 2);
+      smallBlockText.position.set(0, 1.2, 0);
+      smallBlock.add(smallBlockText);
+
+      // Physics variables
+      let m1 = 1; // Small block mass (fixed)
+      let m2 = 100; // Large block mass (configurable)
+      let v1 = 0; // Initial velocity of small block
+      let v2 = -2; // Initial velocity of large block
+      let simulationSpeed = 1; // Speed multiplier
+
+      // Large block with constant size but variable mass
+      let largeBlock, largeBlockText;
+
+      function updateLargeBlock() {
+        // Remove existing large block if it exists
+        scene.remove(scene.getObjectByName("largeBlock"));
+
+        // Fixed size regardless of mass
+        const largeBlockGeometry = new THREE.BoxGeometry(2, 2, 2);
+        largeBlock = new THREE.Mesh(largeBlockGeometry, largeBlockMaterial);
+        largeBlock.name = "largeBlock";
+        largeBlock.position.set(10, 0, 0);
+        largeBlock.castShadow = true;
+        largeBlock.receiveShadow = true;
+        scene.add(largeBlock);
+
+        // Add mass text to large block
+        largeBlockText = createTextSprite(m2 + "kg", "#2196F3", 3);
+        largeBlockText.position.set(0, 1.5, 0);
+        largeBlock.add(largeBlockText);
+
+        return largeBlock;
+      }
+
+      // Collision detection and physics
+      let collisionCount = 0;
+      let isSimulationRunning = false;
+      let hasCalculatedTotal = false;
+      let theoreticalTotal = 0;
+
+      // Calculate theoretical number of collisions
+      function calculateTheoreticalCollisions(m1, m2) {
+        const ratio = m2 / m1;
+        // Formula for number of collisions
+        return Math.floor(Math.PI / Math.asin(1 - 2 / (1 + ratio)));
+      }
+
+      function resetSimulation() {
+        smallBlock.position.set(-7, 0, 0);
+        largeBlock.position.set(10, 0, 0);
+        v1 = 0;
+        v2 = -2;
+        collisionCount = 0;
+        isSimulationRunning = false;
+        hasCalculatedTotal = false;
+        document.getElementById("collision-count").textContent =
+          "Total Collisions: 0";
+        document.getElementById("start-btn").textContent = "Start Simulation";
+      }
+
+      function updateMass() {
+        const slider = document.getElementById("mass-slider");
+        const factor = parseInt(slider.value);
+        m2 = m1 * Math.pow(100, factor);
+
+        document.getElementById("mass-value").textContent = m2.toLocaleString();
+        document.getElementById("mass-ratio").textContent = `${m2}:1`;
+
+        // Update large block
+        largeBlock = updateLargeBlock();
+        resetSimulation();
+
+        theoreticalTotal = calculateTheoreticalCollisions(m1, m2);
+      }
+
+      function updateSimulationSpeed() {
+        const slider = document.getElementById("speed-slider");
+        simulationSpeed = parseInt(slider.value);
+        document.getElementById("speed-value").textContent =
+          simulationSpeed + "x";
+      }
+
+      // UI controls
+      document
+        .getElementById("mass-slider")
+        .addEventListener("input", updateMass);
+      document
+        .getElementById("speed-slider")
+        .addEventListener("input", updateSimulationSpeed);
+      document.getElementById("start-btn").addEventListener("click", () => {
+        if (audioContext.state === "suspended") {
+          audioContext.resume();
+        }
+
+        if (isSimulationRunning) {
+          isSimulationRunning = false;
+          document.getElementById("start-btn").textContent = "Start Simulation";
+        } else {
+          isSimulationRunning = true;
+          document.getElementById("start-btn").textContent = "Pause";
+        }
+      });
+      document
+        .getElementById("reset-btn")
+        .addEventListener("click", resetSimulation);
+
+      // Animation for collision count
+      function animateCollisionCount() {
+        const element = document.getElementById("count-animation");
+        element.textContent = "+1";
+        element.style.opacity = "1";
+        element.style.transform = "translate(-50%, -100%) scale(1.5)";
+
+        setTimeout(() => {
+          element.style.opacity = "0";
+          element.style.transform = "translate(-50%, -50%) scale(1)";
+        }, 500);
+      }
+
+      // Handle window resize
+      window.addEventListener("resize", () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // Animation loop
+      function animate() {
+        requestAnimationFrame(animate);
+
+        if (isSimulationRunning) {
+          // Update positions with simulation speed factor
+          smallBlock.position.x += v1 * 0.1 * simulationSpeed;
+          largeBlock.position.x += v2 * 0.1 * simulationSpeed;
+
+          // Wall collision for small block
+          if (smallBlock.position.x <= -14) {
+            smallBlock.position.x = -14;
+            v1 = -v1; // Reverse direction
+            collisionCount++;
+            document.getElementById(
+              "collision-count"
+            ).textContent = `Total Collisions: ${collisionCount}`;
+            animateCollisionCount();
+            playClickSound(0.7);
+          }
+
+          // Block-to-block collision
+          const dist =
+            largeBlock.position.x - 1 - (smallBlock.position.x + 0.5); // Using fixed sizes
+          if (dist <= 0) {
+            // Elastic collision formula
+            const v1Final = ((m1 - m2) * v1 + 2 * m2 * v2) / (m1 + m2);
+            const v2Final = ((m2 - m1) * v2 + 2 * m1 * v1) / (m1 + m2);
+
+            v1 = v1Final;
+            v2 = v2Final;
+
+            // Separate blocks to prevent sticking
+            const overlap = -dist;
+            smallBlock.position.x -= overlap / 2;
+            largeBlock.position.x += overlap / 2;
+
+            collisionCount++;
+            document.getElementById(
+              "collision-count"
+            ).textContent = `Total Collisions: ${collisionCount}`;
+            animateCollisionCount();
+
+            // Volume based on relative velocity for impact feeling
+            const impactVelocity = Math.abs(v1 - v2);
+            playClickSound(impactVelocity * 0.5);
+          }
+
+          // Check if simulation should end (blocks moving away from each other)
+          if (v1 < 0 && v2 > 0 && !hasCalculatedTotal && collisionCount > 0) {
+            hasCalculatedTotal = true;
+
+            // Update UI with theoretical total
+            setTimeout(() => {
+              if (theoreticalTotal === collisionCount) {
+                document.getElementById(
+                  "collision-count"
+                ).textContent = `Total Collisions: ${collisionCount} (Matches theory!)`;
+              } else {
+                document.getElementById(
+                  "collision-count"
+                ).textContent = `Total Collisions: ${collisionCount} (Theory: ${theoreticalTotal})`;
+              }
+            }, 2000);
+          }
+        }
+
+        // Add a subtle rotation to blocks for visual interest
+        smallBlock.rotation.y += 0.005;
+        largeBlock.rotation.y += 0.003;
+
+        renderer.render(scene, camera);
+      }
+
+      // Initialize and start
+      updateMass();
+      updateSimulationSpeed();
+      animate();
+    </script>
+  </body>
+</html>
